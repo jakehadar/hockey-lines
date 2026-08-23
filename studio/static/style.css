@@ -415,8 +415,17 @@ dialog#scenario-dialog h2, dialog#unsaved-dialog h2 { margin: 0 0 1rem; font-siz
 
 .objectives-used { font-size: 0.78rem; color: var(--muted); margin: -0.25rem 0 0.75rem; }
 
-.roster-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+/* min-width (not width): fills the panel for a narrow roster, but grows
+   past it - triggering .roster-panel's overflow-x: auto scroll - instead
+   of squeezing/wrapping column headers once there are enough columns
+   (Scenario Constraints added a third) to need more room than the panel has. */
+.roster-table { min-width: 100%; width: max-content; border-collapse: collapse; font-size: 0.85rem; }
 .roster-table th { text-align: left; padding: 0.4rem; color: var(--muted); font-weight: 600; border-bottom: 1px solid var(--border); }
+/* Group-label row above the column names (Position Priorities / Hard
+   Constraints) - same small-caps treatment as the panel h2s, just sized
+   for a table header, and centered since it's describing a span rather
+   than labeling one left-aligned column. */
+.roster-table th.col-group-header { text-align: center; text-transform: uppercase; letter-spacing: 0.04em; font-size: 0.72rem; }
 .roster-table th.sortable { cursor: pointer; user-select: none; }
 .roster-table th.sortable:hover { color: var(--accent); }
 .roster-table th.sortable .sort-arrow { display: inline-block; width: 0.9em; opacity: 0.6; }
@@ -424,10 +433,23 @@ dialog#scenario-dialog h2, dialog#unsaved-dialog h2 { margin: 0 0 1rem; font-siz
 .roster-table tr.alt-row { background: #fff9ea; }
 .roster-table input[type="text"] { width: 8em; border: 1px solid var(--border); border-radius: 6px; padding: 0.2rem 0.4rem; }
 .roster-table select { border: 1px solid var(--border); border-radius: 6px; padding: 0.2rem; max-width: 8em; }
+.roster-table select:disabled, .roster-table input:disabled { opacity: 0.45; cursor: not-allowed; }
 .roster-table td.chips { min-width: 9em; }
 
 .chip { display: inline-flex; align-items: center; gap: 0.15rem; font-size: 0.75rem; margin-right: 0.35rem; color: var(--muted); }
 .chip input { margin: 0; }
+/* A Position override, or the player being unavailable, bypass these
+   entirely - see positionChips(). */
+.chip-disabled { opacity: 0.4; }
+.chip-disabled input { cursor: not-allowed; }
+
+/* Linemate group indicator - a small colored dot, same color for every
+   player union-find'd into the same optional_player_link group (see
+   computeLinkColorMap() in studio.js). Shown next to the name on the roster
+   and next to the name in a solved line/pair slot, so a linked pair (or
+   larger group) is visually traceable across both views. */
+.name-cell { display: inline-flex; align-items: center; gap: 0.35rem; }
+.linemate-dot { display: inline-block; width: 0.6em; height: 0.6em; border-radius: 50%; flex-shrink: 0; }
 
 .badge { display: inline-block; font-size: 0.7rem; font-weight: 700; padding: 0.1rem 0.4rem; border-radius: 999px; background: var(--accent-weak); color: var(--accent); }
 .badge.alt { background: #fff2cc; color: #8a6d00; }
@@ -459,7 +481,7 @@ dialog#scenario-dialog h2, dialog#unsaved-dialog h2 { margin: 0 0 1rem; font-siz
 .slot { display: flex; justify-content: space-between; align-items: center; gap: 0.4rem; padding: 0.25rem 0; font-size: 0.85rem; }
 .slot.empty { color: var(--muted); }
 .slot-pos { font-weight: 700; width: 2.2em; color: var(--muted); }
-.slot-name { flex: 1; }
+.slot-name { flex: 1; display: inline-flex; align-items: center; gap: 0.35rem; }
 .line-counts { margin-top: 0.4rem; font-size: 0.75rem; color: var(--muted); }
 .line-counts .unwilling-flag { color: var(--danger); font-weight: 700; }
 

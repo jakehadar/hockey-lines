@@ -548,16 +548,80 @@
     th.addEventListener("click", () => sortPlayers(th.dataset.sort));
   });
 
+  // Distinct, stable-ish colors for linemate groups - keyed by sorted group
+  // root id below, not by insertion order, so a group's color doesn't jump
+  // around just because an unrelated player elsewhere got edited.
+  const LINK_COLORS = ["#e63946", "#457b9d", "#2a9d8f", "#e9862f", "#8338ec", "#b5838d", "#606c38", "#d90429"];
+
+  // optional_player_link is one-directional data (a player picks who *they're*
+  // linked to) but the solver treats it as an undirected "same unit" edge
+  // (solver.py) - union-find over the current roster's link edges gives the
+  // actual connected groups, which can exceed size 2 (e.g. A->B and C->B both
+  // pull A, B, C together even though neither A nor C point at each other).
+  // Only groups of 2+ get a color; an unlinked or dangling-linked player gets
+  // none.
+  function computeLinkColorMap() {
+    const parent = {};
+    function find(x) {
+      while (parent[x] !== x) {
+        parent[x] = parent[parent[x]];
+        x = parent[x];
+      }
+      return x;
+    }
+    function union(a, b) {
+      const ra = find(a), rb = find(b);
+      if (ra !== rb) parent[ra] = rb;
+    }
+    for (const p of players) parent[p.id] = p.id;
+    for (const p of players) {
+      if (p.optional_player_link && Object.prototype.hasOwnProperty.call(parent, p.optional_player_link)) {
+        union(p.id, p.optional_player_link);
+      }
+    }
+    const groups = {};
+    for (const p of players) {
+      const root = find(p.id);
+      (groups[root] = groups[root] || []).push(p.id);
+    }
+    const colorMap = {};
+    Object.keys(groups)
+      .filter((root) => groups[root].length > 1)
+      .sort()
+      .forEach((root, i) => {
+        groups[root].forEach((id) => {
+          colorMap[id] = LINK_COLORS[i % LINK_COLORS.length];
+        });
+      });
+    return colorMap;
+  }
+
+  function linemateDot(color) {
+    return color ? '<span class="linemate-dot" style="background:' + color + '" title="Linked with linemate(s)"></span>' : "";
+  }
+
   function positionChips(player, field) {
+    // A Position override, or the player being unavailable, both bypass
+    // primary/secondary/unwilling entirely (see solver.py, and available's
+    // exclusion from the solver's player pool) - disabled here to show that
+    // at a glance, not to change what's actually stored, so the player's own
+    // tagged positions reappear untouched once the override is cleared or
+    // they're marked available again.
+    const disabled = player.optional_position_override || !player.available ? "disabled" : "";
     return POSITIONS.map((pos) => {
       const checked = player[field].includes(pos) ? "checked" : "";
+      // Explicit break before the defense positions (LD), not left to
+      // incidental width-driven wrapping - forwards (LW/C/RW) and defense
+      // (LD/RD) read as two distinct groups regardless of column width.
+      const lineBreak = pos === "LD" ? "<br>" : "";
       return (
-        '<label class="chip"><input type="checkbox" data-field="' +
+        lineBreak +
+        '<label class="chip' + (disabled ? " chip-disabled" : "") + '"><input type="checkbox" data-field="' +
         field +
         '" data-pos="' +
         pos +
         '" ' +
-        checked +
+        checked + " " + disabled +
         "> " +
         pos +
         "</label>"
@@ -581,10 +645,12 @@
   }
 
   function renderRoster() {
+    const linkColorMap = computeLinkColorMap();
     tbody.innerHTML = players
       .map((p, idx) => {
         const alt = isAlt(p);
         const locked = mode === "scenario" && isRosterPlayer(p);
+        const unavailable = !p.available;
         const overrideOptions = [["", "none"]].concat(POSITIONS.map((pos) => [pos, pos]));
         const linkOptions = [["", "none"]].concat(
           players.filter((o) => o.id !== p.id).map((o) => [o.id, o.name || o.id])
@@ -597,14 +663,15 @@
           (locked ? "locked-row" : "") +
           '">' +
           '<td>' + (alt ? '<span class="badge alt">ALT</span>' : '<span class="badge">P</span>') + "</td>" +
-          '<td data-col="name"><input type="text" data-field="name" value="' + (p.name || "") + '"' + (locked ? " readonly" : "") + "></td>" +
-          '<td><input type="number" min="1" max="5" data-field="experience" value="' + p.experience + '" style="width:3.5em"></td>' +
-          '<td class="col-ephemeral"><input type="checkbox" data-field="available" ' + (p.available ? "checked" : "") + "></td>" +
+          '<td data-col="name"><span class="name-cell">' + linemateDot(linkColorMap[p.id]) +
+          '<input type="text" data-field="name" value="' + (p.name || "") + '"' + (locked ? " readonly" : "") + "></span></td>" +
+          '<td><input type="number" min="1" max="5" data-field="experience" value="' + p.experience + '" style="width:3.5em"' + (unavailable ? " disabled" : "") + "></td>" +
           '<td class="chips">' + positionChips(p, "preferred_positions") + "</td>" +
           '<td class="chips">' + positionChips(p, "secondary_positions") + "</td>" +
           '<td class="chips">' + positionChips(p, "unwilling_positions") + "</td>" +
-          '<td class="col-ephemeral"><select data-field="optional_position_override">' + selectOptions(overrideOptions, p.optional_position_override) + "</select></td>" +
-          '<td class="col-ephemeral"><select data-field="optional_player_link">' + selectOptions(linkOptions, p.optional_player_link) + "</select></td>" +
+          '<td class="col-ephemeral"><select data-field="optional_player_link"' + (unavailable ? " disabled" : "") + '>' + selectOptions(linkOptions, p.optional_player_link) + "</select></td>" +
+          '<td class="col-ephemeral"><select data-field="optional_position_override"' + (unavailable ? " disabled" : "") + '>' + selectOptions(overrideOptions, p.optional_position_override) + "</select></td>" +
+          '<td class="col-ephemeral"><input type="checkbox" data-field="available" ' + (p.available ? "checked" : "") + "></td>" +
           '<td data-col="remove">' + (locked ? "" : '<button type="button" data-action="delete" title="Remove">&times;</button>') + "</td>" +
           "</tr>"
         );
@@ -619,12 +686,12 @@
     return "badge status-oop";
   }
 
-  function renderSlot(a) {
+  function renderSlot(a, linkColorMap) {
     if (!a) return '<div class="slot empty">&mdash;</div>';
     return (
       '<div class="slot">' +
       '<span class="slot-pos">' + a.position + "</span>" +
-      '<span class="slot-name">' + a.player_name + "</span>" +
+      '<span class="slot-name">' + linemateDot(linkColorMap[a.player_id]) + a.player_name + "</span>" +
       '<span class="' + statusClass(a.status) + '">' + a.status + "</span>" +
       "</div>"
     );
@@ -637,6 +704,7 @@
       summaryEl.innerHTML = "";
       return;
     }
+    const linkColorMap = computeLinkColorMap();
     function lineCounts(item) {
       let text = "primary " + item.primary_count + " · secondary " + item.secondary_count + " · oop " + item.oop_count;
       if (item.unwilling_count > 0) text += ' · <span class="unwilling-flag">unwilling ' + item.unwilling_count + "</span>";
@@ -647,14 +715,14 @@
     for (const fl of lastResult.forward_lines) {
       html +=
         '<div class="line-card"><h3>Forward ' + fl.line_number + " <span class=\"exp\">exp " + fl.exp_sum + "</span></h3>" +
-        fl.slots.map(renderSlot).join("") +
+        fl.slots.map((a) => renderSlot(a, linkColorMap)).join("") +
         '<div class="line-counts">' + lineCounts(fl) + "</div>" +
         "</div>";
     }
     for (const dp of lastResult.defense_pairs) {
       html +=
         '<div class="line-card"><h3>Defense ' + dp.pair_number + (dp.partial ? ' <span class="exp">partial</span>' : "") + "</h3>" +
-        dp.slots.map(renderSlot).join("") +
+        dp.slots.map((a) => renderSlot(a, linkColorMap)).join("") +
         '<div class="line-counts">' + lineCounts(dp) + "</div>" +
         "</div>";
     }
@@ -664,10 +732,10 @@
     const s = lastResult.summary;
     summaryEl.innerHTML =
       '<div class="summary-stats">' +
+      '<div><span class="stat-label">Assigned</span><span class="stat-val">' + s.total_assigned + "</span></div>" +
       '<div><span class="stat-label">Available</span><span class="stat-val">' + s.available_players + "</span></div>" +
       '<div><span class="stat-label">Forwards</span><span class="stat-val">' + s.forwards_used + "/" + s.forwards_requested + "</span></div>" +
       '<div><span class="stat-label">Defense</span><span class="stat-val">' + s.defense_pairs_used + "/" + s.defense_requested + "</span></div>" +
-      '<div><span class="stat-label">Assigned</span><span class="stat-val">' + s.total_assigned + "</span></div>" +
       '<div><span class="stat-label">Primary</span><span class="stat-val">' + s.total_primary + "</span></div>" +
       '<div><span class="stat-label">Secondary</span><span class="stat-val">' + s.total_secondary + "</span></div>" +
       '<div><span class="stat-label">OOP</span><span class="stat-val">' + s.total_oop + "</span></div>" +
@@ -695,7 +763,7 @@
     if (compromises.length) {
       // A solved status here (OPTIMAL/FEASIBLE) only means the solver met the
       // hard constraints - it says nothing about whether players actually
-      // got their preferred position. Surface that distinctly so a technically-
+      // got their primary position. Surface that distinctly so a technically-
       // solved but heavily-compromised roster doesn't read as an all-clear.
       const total = s.total_secondary + s.total_oop;
       bannerEl.className = "status-banner suboptimal";
@@ -703,7 +771,7 @@
         "Status: SUBOPTIMAL — " +
         compromises.join(", ") +
         " assignment" + (total > 1 ? "s" : "") +
-        ". Feasible, but the roster is too constrained for everyone to play their preferred position.";
+        ". Feasible, but the roster is too constrained for everyone to play their primary position.";
     } else {
       bannerEl.className = "status-banner ok";
       bannerEl.textContent = "Status: " + lastResult.status;
@@ -985,10 +1053,16 @@
       player.experience = parseInt(e.target.value, 10) || 1;
     } else if (field === "available") {
       player.available = e.target.checked ? 1 : 0;
+      renderRoster(); // updates the linemate/position/checkbox controls' disabled state
     } else if (field === "optional_position_override") {
       player.optional_position_override = e.target.value || null;
+      renderRoster(); // updates the primary/secondary/unwilling checkboxes' disabled state
     } else if (field === "optional_player_link") {
       player.optional_player_link = e.target.value || null;
+      // A link edit can change which *other* rows belong to a color group
+      // (e.g. unlinking this player can strand a former groupmate on its
+      // own) - their dots go stale without a full re-render, not just this row's.
+      renderRoster();
     } else if (POSITION_FIELDS.includes(field)) {
       const pos = e.target.dataset.pos;
       const list = player[field];

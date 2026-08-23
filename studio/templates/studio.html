@@ -77,16 +77,20 @@
       <table class="roster-table">
         <thead>
           <tr>
-            <th></th>
-            <th class="sortable" data-sort="name" data-label="Name">Name</th>
-            <th class="sortable" data-sort="experience" data-label="Exp">Exp</th>
-            <th class="col-ephemeral">Avail</th>
-            <th>Preferred</th>
+            <th rowspan="2"></th>
+            <th rowspan="2" class="sortable" data-sort="name" data-label="Name">Name</th>
+            <th rowspan="2" class="sortable" data-sort="experience" data-label="Exp">Exp</th>
+            <th colspan="3" class="col-group-header">Position Priorities</th>
+            <th colspan="3" class="col-group-header col-ephemeral">Scenario Constraints</th>
+            <th rowspan="2"></th>
+          </tr>
+          <tr>
+            <th>Primary</th>
             <th>Secondary</th>
             <th>Unwilling</th>
-            <th class="col-ephemeral">Override</th>
-            <th class="col-ephemeral">Link to</th>
-            <th></th>
+            <th class="col-ephemeral">Linemate</th>
+            <th class="col-ephemeral">Position</th>
+            <th class="col-ephemeral">Avail</th>
           </tr>
         </thead>
         <tbody id="roster-tbody"></tbody>
@@ -109,8 +113,8 @@
           <label>Forward lines <input id="setting-forwards" type="number" min="0" value="3"></label>
           <label>Defense pairs <input id="setting-defense" type="number" min="0" value="3"></label>
           <label>Time limit (s) <input id="setting-time-limit" type="number" min="1" value="5"></label>
-          <label title="If off, a position a player neither prefers nor lists as secondary can't be used to fill a slot at all - takes precedence over Override.">Allow OOP <input id="setting-allow-oop" type="checkbox" checked></label>
-          <label title="If on, Override may force a player onto a position they marked unwilling. Off by default - unwilling is a stronger signal than an untagged position, so this needs explicit opt-in.">Allow Unwilling <input id="setting-allow-unwilling" type="checkbox"></label>
+          <label title="If off, a position a player neither prefers nor lists as secondary can't be used to fill a slot at all - takes precedence over Position.">Allow OOP <input id="setting-allow-oop" type="checkbox" checked></label>
+          <label title="If on, Position may force a player onto a position they marked unwilling. Off by default - unwilling is a stronger signal than an untagged position, so this needs explicit opt-in.">Allow Unwilling <input id="setting-allow-unwilling" type="checkbox"></label>
           <details class="objectives-details" id="objectives-details">
             <summary>Objectives</summary>
             <p class="objectives-hint">Highest priority first. Turn one off to drop it from the solve entirely; at least one must stay on.</p>
