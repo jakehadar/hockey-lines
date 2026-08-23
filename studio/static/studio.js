@@ -200,6 +200,9 @@
   // if any - lets cancelDof() ask the server to actually stop it (not just
   // abort the client's own wait on it). See dof.py's job registry.
   let currentDofJobId = null;
+  // setInterval id for the progress poll started alongside the current dof
+  // job, if any - see pollDofProgress()/stopDofProgressPoll().
+  let dofProgressPollTimer = null;
   const bannerEl = document.getElementById("status-banner");
   const autoToggle = document.getElementById("auto-solve-toggle");
   const titleInput = document.getElementById("roster-title");
@@ -785,6 +788,7 @@
   }
 
   function cancelDof() {
+    stopDofProgressPoll();
     if (dofAbortController) dofAbortController.abort();
     if (currentDofJobId) {
       // Best-effort: tells the server to stop launching further re-solves
@@ -805,6 +809,40 @@
     renderStaleness();
   }
 
+  function stopDofProgressPoll() {
+    if (dofProgressPollTimer) {
+      clearInterval(dofProgressPollTimer);
+      dofProgressPollTimer = null;
+    }
+    dofPendingIndicatorEl.textContent = "";
+  }
+
+  // Minimal by design: no bar, just "completed/total" text next to the
+  // existing spinner, sourced from dof.py's job registry via GET
+  // /degrees-of-freedom/status/{job_id} (see solver/api.py). A poll tick
+  // that fails or lands mid-supersession is silently dropped - the next
+  // tick (or the main request's own completion) is what actually matters.
+  function pollDofProgress(jobId, generation) {
+    dofProgressPollTimer = setInterval(async () => {
+      if (generation !== dofGeneration) {
+        stopDofProgressPoll();
+        return;
+      }
+      let resp;
+      try {
+        resp = await fetch(STUDIO_BASE + "/degrees-of-freedom/status/" + encodeURIComponent(jobId));
+      } catch (err) {
+        return; // transient - next tick retries
+      }
+      if (generation !== dofGeneration || !resp.ok) return;
+      const data = await resp.json();
+      if (generation !== dofGeneration) return; // superseded while awaiting
+      if (data.status === "running") {
+        dofPendingIndicatorEl.textContent = " " + data.completed + "/" + data.total;
+      }
+    }, 1000);
+  }
+
   async function runDof() {
     cancelDof();
     const myGeneration = dofGeneration;
@@ -812,6 +850,7 @@
     dofAbortController = controller;
     const jobId = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : String(myGeneration) + "-" + Date.now();
     currentDofJobId = jobId;
+    pollDofProgress(jobId, myGeneration);
 
     // Deliberately not touching dofScoreEl/dofBreakdownBodyEl here: the
     // last-known numbers stay on screen (just dimmed, via dofPending above)
@@ -837,9 +876,11 @@
         signal: controller.signal,
       });
     } catch (err) {
+      stopDofProgressPoll();
       return; // aborted (superseded) or network error - next solve retriggers this
     }
     if (myGeneration !== dofGeneration) return; // superseded while the request was in flight
+    stopDofProgressPoll();
     if (!resp.ok) {
       dofPending = false;
       dofPanelEl.hidden = true;

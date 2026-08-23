@@ -49,7 +49,7 @@ def studio(monkeypatch):
     # in-process instead of over the network.
     import api as solver_api
 
-    def _fake_call_solver(path, body):
+    def _fake_call_solver(path, body=None, method="POST", timeout=None):
         if path == "/solve":
             req = solver_api.SolveRequest.model_validate(body)
             return solver_api.solve_json(req).model_dump(), 200
@@ -59,6 +59,9 @@ def studio(monkeypatch):
         if path == "/degrees-of-freedom/cancel":
             req = solver_api.DofCancelRequest.model_validate(body)
             return solver_api.degrees_of_freedom_cancel(req), 200
+        if path.startswith("/degrees-of-freedom/status/"):
+            job_id = path.removeprefix("/degrees-of-freedom/status/")
+            return solver_api.degrees_of_freedom_status(job_id), 200
         raise AssertionError(f"unexpected solver path in test fake: {path}")
 
     monkeypatch.setattr(app_module, "_call_solver", _fake_call_solver)
@@ -264,6 +267,13 @@ def test_degrees_of_freedom_cancel_endpoint_is_a_harmless_noop_for_an_unknown_jo
     )
     assert resp.status_code == 200
     assert resp.get_json() == {"ok": True}
+
+
+def test_degrees_of_freedom_status_endpoint_proxies_to_the_solver(client):
+    token, roster_id = _create_roster(client)
+    resp = client.get(f"/w/{token}/studio/{roster_id}/degrees-of-freedom/status/not-a-real-job")
+    assert resp.status_code == 200
+    assert resp.get_json() == {"status": "unknown"}
 
 
 def test_degrees_of_freedom_endpoint_cleans_up_its_job_registry_entry(client):

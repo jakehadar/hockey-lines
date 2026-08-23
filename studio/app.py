@@ -38,6 +38,10 @@ SOLVER_API_URL = os.environ.get("SOLVER_API_URL", "http://127.0.0.1:8000").rstri
 # (up to ~30-50s) and a slow solve/DOF run on top of that, not just typical
 # latency.
 SOLVER_REQUEST_TIMEOUT = 120
+# A status poll should be near-instant (a dict lookup) - if it's not, the
+# solver is in trouble, and a client polling every second or so shouldn't
+# pile up 120s-timeout requests waiting to find that out.
+SOLVER_STATUS_TIMEOUT = 10
 
 POSITIONS = ["LW", "C", "RW", "LD", "RD"]
 WORKSPACE_COOKIE = "workspace_token"
@@ -105,14 +109,17 @@ def _seed_sample_roster(workspace_id: int) -> None:
     db.save_as_new_roster(workspace_id, SAMPLE_ROSTER_TITLE, records)
 
 
-def _call_solver(path: str, body: dict) -> tuple[dict, int]:
+def _call_solver(path: str, body: dict | None = None, method: str = "POST", timeout: int = SOLVER_REQUEST_TIMEOUT) -> tuple[dict, int]:
     """Forwards a request to the solver service and returns its (json body,
     status code) verbatim - the solver is the sole authority on /solve and
     /degrees-of-freedom request/response shape, so this deliberately does no
     local validation beyond what each caller already checks. Network/decode
     failures become a clean 502 instead of an unhandled 500."""
     try:
-        resp = requests.post(f"{SOLVER_API_URL}{path}", json=body, timeout=SOLVER_REQUEST_TIMEOUT)
+        if method == "GET":
+            resp = requests.get(f"{SOLVER_API_URL}{path}", timeout=timeout)
+        else:
+            resp = requests.post(f"{SOLVER_API_URL}{path}", json=body, timeout=timeout)
     except requests.RequestException as e:
         return {"error": f"Solver service unavailable: {e}"}, 502
     try:
@@ -431,6 +438,16 @@ def studio_degrees_of_freedom_cancel(roster_id: int):
     _require_workspace()
     body = request.get_json(silent=True) or {}
     data, status = _call_solver("/degrees-of-freedom/cancel", body)
+    return jsonify(data), status
+
+
+@app.get("/w/<token>/studio/<int:roster_id>/degrees-of-freedom/status/<job_id>")
+def studio_degrees_of_freedom_status(roster_id: int, job_id: str):
+    """Polled repeatedly while a degrees-of-freedom job runs, so a short
+    timeout and a quiet failure mode both matter more here than on the other
+    proxy routes - see SOLVER_STATUS_TIMEOUT."""
+    _require_workspace()
+    data, status = _call_solver(f"/degrees-of-freedom/status/{job_id}", method="GET", timeout=SOLVER_STATUS_TIMEOUT)
     return jsonify(data), status
 
 
