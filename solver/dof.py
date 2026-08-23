@@ -41,7 +41,7 @@ import threading
 import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from typing import Dict, List, Optional, Tuple
 
 import solver
@@ -58,11 +58,11 @@ _jobs_lock = threading.Lock()
 _jobs: Dict[str, threading.Event] = {}
 
 # Same in-process-only caveat as _jobs above, and deliberately a separate
-# dict/lock from it: this tracks progress (completed, total) for a job_id,
-# an independent concern from cancellation - keeping them apart means a bug
-# in one can't corrupt the other's state.
+# dict/lock from it: this tracks progress for a job_id, an independent
+# concern from cancellation - keeping them apart means a bug in one can't
+# corrupt the other's state.
 _progress_lock = threading.Lock()
-_progress: Dict[str, Tuple[int, int]] = {}
+_progress: Dict[str, dict] = {}
 
 
 def register_job(job_id: str) -> threading.Event:
@@ -88,18 +88,36 @@ def unregister_job(job_id: str) -> None:
         _progress.pop(job_id, None)
 
 
-def get_progress(job_id: str) -> Optional[Tuple[int, int]]:
-    """(completed, total) re-solves for a running job, or None if job_id is
-    unknown - never registered, already finished, or cancelled and cleaned
-    up. total is the size of compute_degrees_of_freedom()'s work list, fixed
-    once known (before any re-solving starts), not an estimate."""
+def get_progress(job_id: str) -> Optional[dict]:
+    """A JSON-ready snapshot for a running job - completed/total re-solve
+    counts plus a live by_position/total_extra_options/total_filled_slots/
+    score_per_slot breakdown, the same shape compute_degrees_of_freedom()'s
+    final result uses, just computed from whichever candidates have
+    resolved so far rather than all of them. None if job_id is unknown -
+    never registered, already finished, or cancelled and cleaned up. total
+    is the size of the work list, fixed once known (before any re-solving
+    starts), not an estimate."""
     with _progress_lock:
         return _progress.get(job_id)
 
 
-def _set_progress(job_id: str, completed: int, total: int) -> None:
+def _set_progress(
+    job_id: str,
+    completed: int,
+    total: int,
+    by_position: List[PositionFlexibility],
+    total_extra_options: int,
+    total_filled_slots: int,
+) -> None:
     with _progress_lock:
-        _progress[job_id] = (completed, total)
+        _progress[job_id] = {
+            "completed": completed,
+            "total": total,
+            "by_position": [asdict(pf) for pf in by_position],
+            "total_extra_options": total_extra_options,
+            "total_filled_slots": total_filled_slots,
+            "score_per_slot": (total_extra_options / total_filled_slots) if total_filled_slots else 0.0,
+        }
 
 
 @dataclass
@@ -124,6 +142,31 @@ class DegreesOfFreedomResult:
 # then defense pair slots LD/RD) - not alphabetical, so a position-breakdown
 # UI can lay these out matching the line/pair cards it's describing.
 _POSITION_ORDER = ("LW", "C", "RW", "LD", "RD")
+
+
+def _aggregate_by_position(
+    outcomes: Dict[Tuple[str, str], bool],
+    holders_by_position: Dict[str, List[str]],
+) -> Tuple[List[PositionFlexibility], int, int]:
+    """Shared by the final result and every live progress snapshot along the
+    way - same computation, just fed a partial vs. a complete `outcomes`."""
+    by_position: List[PositionFlexibility] = []
+    total_extra = 0
+    total_slots = 0
+    for position, holder_ids in sorted(holders_by_position.items(), key=lambda kv: _POSITION_ORDER.index(kv[0])):
+        checked = [cid for (pos, cid) in outcomes if pos == position]
+        extra = sum(1 for cid in checked if outcomes[(position, cid)])
+        by_position.append(
+            PositionFlexibility(
+                position=position,
+                slots_filled=len(holder_ids),
+                extra_options=extra,
+                candidates_checked=len(checked),
+            )
+        )
+        total_extra += extra
+        total_slots += len(holder_ids)
+    return by_position, total_extra, total_slots
 
 
 def _balance_metric(resp: SolveResponse) -> int:
@@ -271,7 +314,12 @@ def compute_degrees_of_freedom(
             work.append((position, p.id))
 
     if job_id is not None:
-        _set_progress(job_id, 0, len(work))
+        # All-zero snapshot up front, before any candidate has resolved -
+        # gives a poller the full by_position shape (every position present,
+        # 0/0) from its very first tick instead of having to handle a
+        # missing/partial shape for the first second or so.
+        initial_by_position, initial_extra, initial_slots = _aggregate_by_position({}, holders_by_position)
+        _set_progress(job_id, 0, len(work), initial_by_position, initial_extra, initial_slots)
 
     # submit() doesn't block, so by the time a cancel signal can realistically
     # arrive, every item here has typically already been queued - the actual
@@ -298,24 +346,13 @@ def compute_degrees_of_freedom(
             outcomes[futures[future]] = future.result()
             completed += 1
             if job_id is not None:
-                _set_progress(job_id, completed, len(work))
+                # Cheap even at realistic work-list sizes (a handful of
+                # positions, at most a couple hundred candidates) - no need
+                # to throttle this to every Nth completion.
+                live_by_position, live_extra, live_slots = _aggregate_by_position(outcomes, holders_by_position)
+                _set_progress(job_id, completed, len(work), live_by_position, live_extra, live_slots)
 
-    by_position: List[PositionFlexibility] = []
-    total_extra = 0
-    total_slots = 0
-    for position, holder_ids in sorted(holders_by_position.items(), key=lambda kv: _POSITION_ORDER.index(kv[0])):
-        checked = [cid for (pos, cid) in outcomes if pos == position]
-        extra = sum(1 for cid in checked if outcomes[(position, cid)])
-        by_position.append(
-            PositionFlexibility(
-                position=position,
-                slots_filled=len(holder_ids),
-                extra_options=extra,
-                candidates_checked=len(checked),
-            )
-        )
-        total_extra += extra
-        total_slots += len(holder_ids)
+    by_position, total_extra, total_slots = _aggregate_by_position(outcomes, holders_by_position)
 
     return DegreesOfFreedomResult(
         baseline=baseline,

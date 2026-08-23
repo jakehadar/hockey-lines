@@ -200,14 +200,19 @@ def degrees_of_freedom(request: DofRequest) -> dict:
 @app.get(
     "/degrees-of-freedom/status/{job_id}",
     summary="Poll progress for a running degrees-of-freedom job",
-    description="Denominator (total) is fixed once the job's baseline solve finishes and its candidate list is known - not an estimate. Returns status='unknown' for a job_id that's never existed, already finished, or was cancelled and cleaned up.",
+    description=(
+        "Denominator (total) is fixed once the job's baseline solve finishes and its candidate list is "
+        "known - not an estimate. by_position/total_extra_options/total_filled_slots/score_per_slot are a "
+        "live snapshot computed from whichever candidates have resolved so far, same shape as the final "
+        "POST /degrees-of-freedom response's fields of the same names. Returns status='unknown' for a "
+        "job_id that's never existed, already finished, or was cancelled and cleaned up."
+    ),
 )
 def degrees_of_freedom_status(job_id: str) -> dict:
     progress = dof.get_progress(job_id)
     if progress is None:
         return {"status": "unknown"}
-    completed, total = progress
-    return {"status": "running", "completed": completed, "total": total}
+    return {"status": "running", **progress}
 
 
 @app.post(

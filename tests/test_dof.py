@@ -97,13 +97,14 @@ def test_compute_degrees_of_freedom_reports_progress_while_running(monkeypatch):
 
     seen_midpoint = False
     seen_total = None
+    seen_midpoint_snapshot = None
     for _ in range(200):  # ~2s budget total
         progress = dof.get_progress("progress-job-1")
         if progress is not None:
-            completed, total = progress
-            seen_total = total
-            if 0 < completed < total:
+            seen_total = progress["total"]
+            if 0 < progress["completed"] < progress["total"]:
                 seen_midpoint = True
+                seen_midpoint_snapshot = progress
                 break
         time.sleep(0.01)
     thread.join(timeout=5)
@@ -111,9 +112,21 @@ def test_compute_degrees_of_freedom_reports_progress_while_running(monkeypatch):
     assert seen_total is not None and seen_total > 0, "never observed a total - job may have finished too fast"
     assert seen_midpoint, "never observed a partial (0 < completed < total) progress state"
     assert result_holder["result"] is not None
+
+    # The live by_position/total_extra_options/etc snapshot should be a
+    # partial but internally consistent aggregate at that same midpoint -
+    # every position present, and total_filled_slots already at its final
+    # value (fixed from the baseline solve, not something that grows).
+    by_position = seen_midpoint_snapshot["by_position"]
+    assert {pf["position"] for pf in by_position} == {"LW", "C", "RW", "LD", "RD"}
+    assert seen_midpoint_snapshot["total_filled_slots"] == sum(pf["slots_filled"] for pf in by_position)
+    assert seen_midpoint_snapshot["total_extra_options"] == sum(pf["extra_options"] for pf in by_position)
+
     # unregister_job() (called by the API layer around this function, not by
     # compute_degrees_of_freedom itself) is what actually clears progress -
-    # confirm it's still there immediately after the function returns.
-    assert dof.get_progress("progress-job-1") == (seen_total, seen_total)
+    # confirm it's still there immediately after the function returns, at
+    # completed == total.
+    final_progress = dof.get_progress("progress-job-1")
+    assert final_progress["completed"] == final_progress["total"] == seen_total
     dof.unregister_job("progress-job-1")
     assert dof.get_progress("progress-job-1") is None

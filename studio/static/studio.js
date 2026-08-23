@@ -203,6 +203,11 @@
   // setInterval id for the progress poll started alongside the current dof
   // job, if any - see pollDofProgress()/stopDofProgressPoll().
   let dofProgressPollTimer = null;
+  // True once the current dof job's first delayed live-progress render has
+  // happened - see pollDofProgress()'s DOF_LIVE_UPDATE_DELAY_MS comment.
+  // Un-dims the panel independently of dofPending, which stays true for the
+  // job's whole duration (it still drives cancellation/generation guards).
+  let dofLiveUpdating = false;
   const bannerEl = document.getElementById("status-banner");
   const autoToggle = document.getElementById("auto-solve-toggle");
   const titleInput = document.getElementById("roster-title");
@@ -713,10 +718,13 @@
     pendingIndicatorEl.hidden = !stale;
     // dof has its own, longer-running pending window (it keeps computing
     // after the quick main solve above has already resolved), so it dims
-    // independently rather than piggybacking on `stale` above.
-    const dofStale = mode === "scenario" && dofPending;
-    dofPanelEl.classList.toggle("dof-stale", dofStale);
-    dofPendingIndicatorEl.hidden = !dofStale;
+    // independently rather than piggybacking on `stale` above - and once
+    // dofLiveUpdating kicks in (see pollDofProgress), it un-dims early even
+    // though dofPending is still true, since the numbers on screen are now
+    // genuinely live rather than stale leftovers.
+    const dofRunning = mode === "scenario" && dofPending;
+    dofPanelEl.classList.toggle("dof-stale", dofRunning && !dofLiveUpdating);
+    dofPendingIndicatorEl.hidden = !dofRunning;
   }
 
   function hideDof() {
@@ -789,6 +797,7 @@
 
   function cancelDof() {
     stopDofProgressPoll();
+    dofLiveUpdating = false;
     if (dofAbortController) dofAbortController.abort();
     if (currentDofJobId) {
       // Best-effort: tells the server to stop launching further re-solves
@@ -817,12 +826,24 @@
     dofPendingIndicatorEl.textContent = "";
   }
 
-  // Minimal by design: no bar, just "completed/total" text next to the
-  // existing spinner, sourced from dof.py's job registry via GET
-  // /degrees-of-freedom/status/{job_id} (see solver/api.py). A poll tick
-  // that fails or lands mid-supersession is silently dropped - the next
-  // tick (or the main request's own completion) is what actually matters.
-  function pollDofProgress(jobId, generation) {
+  // Delay before the live per-position numbers start updating in place -
+  // deliberately not zero. A run that finishes within this window (e.g.
+  // against a fast local solver) never shows a partial render at all, going
+  // straight from stale-dimmed to the final result, so there's no jarring
+  // partial-then-final flash. A run slower than the delay (the normal case
+  // on Render's free tier) gets genuine incremental updates for the rest of
+  // its duration, which reads as live progress rather than a glitch.
+  const DOF_LIVE_UPDATE_DELAY_MS = 2000;
+
+  // Minimal by design: "completed/total" text next to the existing spinner
+  // updates every tick regardless of the delay above (that's cheap and
+  // never looks like a glitch on its own) - only the bigger per-position
+  // panel (see renderDofPartial) waits for it. Sourced from dof.py's job
+  // registry via GET /degrees-of-freedom/status/{job_id} (see
+  // solver/api.py). A poll tick that fails or lands mid-supersession is
+  // silently dropped - the next tick (or the main request's own
+  // completion) is what actually matters.
+  function pollDofProgress(jobId, generation, startedAt) {
     // The solver can take a while to even accept a request under heavy DOF
     // load (see SOLVER_STATUS_TIMEOUT's comment in studio/app.py) - without
     // this guard, setInterval fires a new poll every tick regardless of
@@ -844,6 +865,9 @@
         if (generation !== dofGeneration) return; // superseded while awaiting
         if (data.status === "running") {
           dofPendingIndicatorEl.textContent = " " + data.completed + "/" + data.total;
+          if (data.by_position && data.by_position.length && Date.now() - startedAt >= DOF_LIVE_UPDATE_DELAY_MS) {
+            renderDofPartial(data);
+          }
         }
       } catch (err) {
         // transient - next tick retries
@@ -860,7 +884,8 @@
     dofAbortController = controller;
     const jobId = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : String(myGeneration) + "-" + Date.now();
     currentDofJobId = jobId;
-    pollDofProgress(jobId, myGeneration);
+    dofLiveUpdating = false;
+    pollDofProgress(jobId, myGeneration, Date.now());
 
     // Deliberately not touching dofScoreEl/dofBreakdownBodyEl here: the
     // last-known numbers stay on screen (just dimmed, via dofPending above)
@@ -902,16 +927,12 @@
     renderDof(data);
   }
 
-  function renderDof(data) {
-    dofPending = false;
-    if (data.status === "NO_SOLUTION") {
-      lastDofResult = null;
-      dofPanelEl.hidden = true;
-      renderStaleness();
-      return;
-    }
-    lastDofResult = data;
-    dofPanelEl.hidden = false;
+  // Shared by the final result and live in-progress snapshots - same visual
+  // update either way, just fed a complete vs. a partial by_position/
+  // score_per_slot. Callers are responsible for dofPending/lastDofResult/
+  // renderStaleness(), which differ between "this is final" and "this is
+  // still running."
+  function renderDofVisuals(data) {
     dofScoreEl.textContent = data.score_per_slot.toFixed(2) + " / slot";
     dofBreakdownBodyEl.innerHTML = data.by_position
       .map(function (pf) {
@@ -924,6 +945,30 @@
         );
       })
       .join("");
+  }
+
+  function renderDof(data) {
+    dofPending = false;
+    if (data.status === "NO_SOLUTION") {
+      lastDofResult = null;
+      dofPanelEl.hidden = true;
+      renderStaleness();
+      return;
+    }
+    lastDofResult = data;
+    dofPanelEl.hidden = false;
+    renderDofVisuals(data);
+    renderStaleness();
+  }
+
+  // Called from pollDofProgress once DOF_LIVE_UPDATE_DELAY_MS has passed -
+  // deliberately doesn't touch dofPending/lastDofResult: the job isn't done,
+  // and a partial snapshot must never be mistaken for (or cached as) a real
+  // result if the page reloads mid-run.
+  function renderDofPartial(data) {
+    dofLiveUpdating = true;
+    dofPanelEl.hidden = false;
+    renderDofVisuals(data);
     renderStaleness();
   }
 
