@@ -143,7 +143,8 @@ async def solve_csv(
 
 
 class DofRequest(SolveRequest):
-    job_id: str | None = Field(None, description="Client-supplied id for this job, used to cancel it via POST /degrees-of-freedom/cancel while it's still running.")
+    job_id: str | None = Field(None, description="Client-supplied id for this job, used to cancel it via POST /degrees-of-freedom/cancel, or poll its progress via GET /degrees-of-freedom/status/{job_id}, while it's still running.")
+    max_workers: int | None = Field(None, ge=1, description="Thread pool size for the fanned-out re-solves. Defaults to compute_degrees_of_freedom()'s own default (8) if omitted. Tune this to find the right value for the host's actual CPU count - a free-tier single-vCPU box gets no real parallelism past 1-2 workers, and more can add contention overhead instead of speed.")
 
 
 class DofCancelRequest(BaseModel):
@@ -163,11 +164,15 @@ def degrees_of_freedom(request: DofRequest) -> dict:
         raise HTTPException(status_code=400, detail="players must not be empty.")
     players = solver.players_from_player_in(request.players)
     cancel_event = dof.register_job(request.job_id) if request.job_id else None
+    kwargs = dict(
+        allow_oop=request.allow_oop, allow_unwilling=request.allow_unwilling, objectives=request.objectives,
+        cancel_event=cancel_event, job_id=request.job_id,
+    )
+    if request.max_workers is not None:
+        kwargs["max_workers"] = request.max_workers
     try:
         result = dof.compute_degrees_of_freedom(
-            players, request.forwards, request.defense, request.time_limit,
-            allow_oop=request.allow_oop, allow_unwilling=request.allow_unwilling, objectives=request.objectives,
-            cancel_event=cancel_event,
+            players, request.forwards, request.defense, request.time_limit, **kwargs,
         )
     finally:
         if request.job_id:
@@ -190,6 +195,19 @@ def degrees_of_freedom(request: DofRequest) -> dict:
             for pf in result.by_position
         ],
     }
+
+
+@app.get(
+    "/degrees-of-freedom/status/{job_id}",
+    summary="Poll progress for a running degrees-of-freedom job",
+    description="Denominator (total) is fixed once the job's baseline solve finishes and its candidate list is known - not an estimate. Returns status='unknown' for a job_id that's never existed, already finished, or was cancelled and cleaned up.",
+)
+def degrees_of_freedom_status(job_id: str) -> dict:
+    progress = dof.get_progress(job_id)
+    if progress is None:
+        return {"status": "unknown"}
+    completed, total = progress
+    return {"status": "running", "completed": completed, "total": total}
 
 
 @app.post(

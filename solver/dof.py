@@ -57,6 +57,13 @@ from schemas import DEFAULT_OBJECTIVES, ObjectiveSetting, SolveResponse
 _jobs_lock = threading.Lock()
 _jobs: Dict[str, threading.Event] = {}
 
+# Same in-process-only caveat as _jobs above, and deliberately a separate
+# dict/lock from it: this tracks progress (completed, total) for a job_id,
+# an independent concern from cancellation - keeping them apart means a bug
+# in one can't corrupt the other's state.
+_progress_lock = threading.Lock()
+_progress: Dict[str, Tuple[int, int]] = {}
+
 
 def register_job(job_id: str) -> threading.Event:
     event = threading.Event()
@@ -77,6 +84,22 @@ def cancel_job(job_id: str) -> bool:
 def unregister_job(job_id: str) -> None:
     with _jobs_lock:
         _jobs.pop(job_id, None)
+    with _progress_lock:
+        _progress.pop(job_id, None)
+
+
+def get_progress(job_id: str) -> Optional[Tuple[int, int]]:
+    """(completed, total) re-solves for a running job, or None if job_id is
+    unknown - never registered, already finished, or cancelled and cleaned
+    up. total is the size of compute_degrees_of_freedom()'s work list, fixed
+    once known (before any re-solving starts), not an estimate."""
+    with _progress_lock:
+        return _progress.get(job_id)
+
+
+def _set_progress(job_id: str, completed: int, total: int) -> None:
+    with _progress_lock:
+        _progress[job_id] = (completed, total)
 
 
 @dataclass
@@ -204,6 +227,7 @@ def compute_degrees_of_freedom(
     objectives: Optional[List[ObjectiveSetting]] = None,
     max_workers: int = 8,
     cancel_event: Optional[threading.Event] = None,
+    job_id: Optional[str] = None,
 ) -> DegreesOfFreedomResult | None:
     if cancel_event is not None and cancel_event.is_set():
         return None
@@ -239,6 +263,9 @@ def compute_degrees_of_freedom(
                 continue  # linked pairs need their own substitution logic - out of scope for v1
             work.append((position, p.id))
 
+    if job_id is not None:
+        _set_progress(job_id, 0, len(work))
+
     # submit() doesn't block, so by the time a cancel signal can realistically
     # arrive, every item here has typically already been queued - the actual
     # stopping power is _check_candidate() bailing at the top of its own task
@@ -259,8 +286,12 @@ def compute_degrees_of_freedom(
                     allow_oop=allow_oop, allow_unwilling=allow_unwilling, objectives=objectives, cancel_event=cancel_event,
                 )
             ] = (position, candidate_id)
+        completed = 0
         for future in as_completed(futures):
             outcomes[futures[future]] = future.result()
+            completed += 1
+            if job_id is not None:
+                _set_progress(job_id, completed, len(work))
 
     by_position: List[PositionFlexibility] = []
     total_extra = 0

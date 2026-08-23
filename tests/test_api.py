@@ -179,3 +179,40 @@ def test_degrees_of_freedom_cleans_up_its_job_registry_entry():
     # The job must not linger in the registry after the request completes -
     # otherwise a stale entry would grow unbounded over the app's uptime.
     assert "test-job-1" not in dof_module._jobs
+
+
+def test_degrees_of_freedom_honors_max_workers():
+    # Not asserting on thread count directly (not observable from outside) -
+    # this is a regression test that the field round-trips into
+    # compute_degrees_of_freedom() without changing correctness.
+    resp = client.post(
+        "/degrees-of-freedom",
+        json={"players": SMALL_PLAYERS[:3], "forwards": 1, "defense": 0, "time_limit": 5, "max_workers": 1},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["status"] in ("OPTIMAL", "FEASIBLE")
+
+
+def test_degrees_of_freedom_rejects_a_non_positive_max_workers():
+    resp = client.post(
+        "/degrees-of-freedom",
+        json={"players": SMALL_PLAYERS[:3], "forwards": 1, "defense": 0, "time_limit": 5, "max_workers": 0},
+    )
+    assert resp.status_code == 422
+
+
+def test_degrees_of_freedom_status_is_unknown_for_a_bogus_job_id():
+    resp = client.get("/degrees-of-freedom/status/not-a-real-job")
+    assert resp.status_code == 200
+    assert resp.json() == {"status": "unknown"}
+
+
+def test_degrees_of_freedom_status_is_unknown_again_once_the_job_completes():
+    resp = client.post(
+        "/degrees-of-freedom",
+        json={"players": SMALL_PLAYERS[:3], "forwards": 1, "defense": 0, "time_limit": 5, "job_id": "status-job-1"},
+    )
+    assert resp.status_code == 200
+    status_resp = client.get("/degrees-of-freedom/status/status-job-1")
+    assert status_resp.status_code == 200
+    assert status_resp.json() == {"status": "unknown"}
