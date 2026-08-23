@@ -736,13 +736,20 @@
     return "badge status-oop";
   }
 
+  // Display text only - the solver's "unwilling" status value (and its CSS
+  // class above) are the API/code symbol and stay as-is; the UI word for it
+  // is "excluded" (see the roster's Excluded column and Allow Excluded).
+  function statusLabel(status) {
+    return status === "unwilling" ? "excluded" : status;
+  }
+
   function renderSlot(a, linkColorMap) {
     if (!a) return '<div class="slot empty">&mdash;</div>';
     return (
       '<div class="slot">' +
       '<span class="slot-pos">' + a.position + "</span>" +
       '<span class="slot-name">' + linemateDot(linkColorMap[a.player_id]) + a.player_name + "</span>" +
-      '<span class="' + statusClass(a.status) + '">' + a.status + "</span>" +
+      '<span class="' + statusClass(a.status) + '">' + statusLabel(a.status) + "</span>" +
       "</div>"
     );
   }
@@ -757,7 +764,7 @@
     const linkColorMap = computeLinkColorMap();
     function lineCounts(item) {
       let text = "primary " + item.primary_count + " · secondary " + item.secondary_count + " · oop " + item.oop_count;
-      if (item.unwilling_count > 0) text += ' · <span class="unwilling-flag">unwilling ' + item.unwilling_count + "</span>";
+      if (item.unwilling_count > 0) text += ' · <span class="unwilling-flag">excluded ' + item.unwilling_count + "</span>";
       return text;
     }
 
@@ -790,7 +797,7 @@
       '<div><span class="stat-label">Secondary</span><span class="stat-val">' + s.total_secondary + "</span></div>" +
       '<div><span class="stat-label">OOP</span><span class="stat-val">' + s.total_oop + "</span></div>" +
       (s.total_unwilling > 0
-        ? '<div class="stat-unwilling"><span class="stat-label">Unwilling</span><span class="stat-val">' + s.total_unwilling + "</span></div>"
+        ? '<div class="stat-unwilling"><span class="stat-label">Excluded</span><span class="stat-val">' + s.total_unwilling + "</span></div>"
         : "") +
       "</div>";
   }

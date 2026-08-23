@@ -29,13 +29,20 @@
     return "badge status-oop";
   }
 
+  // Display text only - the solver's "unwilling" status value is the
+  // API/code symbol and stays as-is; the UI word for it is "excluded" (see
+  // studio.js's statusLabel()).
+  function statusLabel(status) {
+    return status === "unwilling" ? "excluded" : status;
+  }
+
   function renderSlot(a) {
     if (!a) return '<div class="slot empty">&mdash;</div>';
     return (
       '<div class="slot">' +
       '<span class="slot-pos">' + a.position + "</span>" +
       '<span class="slot-name">' + escapeHtml(a.player_name) + "</span>" +
-      '<span class="' + statusClass(a.status) + '">' + a.status + "</span>" +
+      '<span class="' + statusClass(a.status) + '">' + statusLabel(a.status) + "</span>" +
       "</div>"
     );
   }
@@ -112,7 +119,7 @@
         (sc.description ? '<p class="compare-description">' + escapeHtml(sc.description) + '</p>' : '') +
         '<p class="compare-settings">Forwards ' + sc.forwards + ' &middot; Defense ' + sc.defense + '<br>' +
         'Allow OOP ' + (sc.allow_oop === false ? 'No' : 'Yes') +
-        ' &middot; Allow Unwilling ' + (sc.allow_unwilling === true ? 'Yes' : 'No') + '</p>' +
+        ' &middot; Allow Excluded ' + (sc.allow_unwilling === true ? 'Yes' : 'No') + '</p>' +
         '<p class="compare-objectives">' + escapeHtml(formatObjectives(sc.objectives)) + '</p>' +
         '<a class="compare-load-link" href="' + sc.load_url + '">Load into editor&hellip;</a>' +
         '</div>' +

@@ -398,7 +398,7 @@ dialog#scenario-dialog h2, dialog#unsaved-dialog h2 { margin: 0 0 1rem; font-siz
 
 /* flex-basis: 100% forces this onto its own row within .solve-settings'
    flex-wrap layout unconditionally - collapsed it's narrow enough to fit
-   next to Allow Unwilling and expanded it's wide enough to wrap on its own
+   next to Allow Excluded and expanded it's wide enough to wrap on its own
    regardless, so without this the toggle's own row position visibly jumps
    between the two states depending on which happens to be true. */
 .objectives-details { font-size: 0.85rem; flex-basis: 100%; }
