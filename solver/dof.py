@@ -302,6 +302,8 @@ def compute_degrees_of_freedom(
     # above, which is dof.py's *external* thread count) matters on a
     # single-vCPU host.
     num_search_workers: int = 8,
+    # TEMPORARY experimental toggle - see baseline_hint's comment below.
+    use_hint: bool = True,
 ) -> DegreesOfFreedomResult | None:
     if cancel_event is not None and cancel_event.is_set():
         return None
@@ -323,8 +325,13 @@ def compute_degrees_of_freedom(
     # Every candidate check's trial roster is the baseline with exactly one
     # player's position_override changed - seeding the baseline's own
     # assignment as a hint (see solver.py) gives CP-SAT an almost-exact
-    # starting point instead of searching cold each time.
-    baseline_hint = _assignment_map(baseline)
+    # starting point instead of searching cold each time. use_hint is a
+    # TEMPORARY experimental toggle for A/B measurement - local testing
+    # showed ~1.8% improvement, but num_search_workers just proved local
+    # (multi-core) measurements can hide effects that only show up under
+    # Render's real single-vCPU contention, so this needs a real answer
+    # from there before deciding whether hints are worth keeping at all.
+    baseline_hint = _assignment_map(baseline) if use_hint else None
 
     # Work items: (position, candidate_id) pairs worth actually re-solving for.
     work: List[Tuple[str, str]] = []

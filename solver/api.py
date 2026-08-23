@@ -146,6 +146,7 @@ class DofRequest(SolveRequest):
     job_id: str | None = Field(None, description="Client-supplied id for this job, used to cancel it via POST /degrees-of-freedom/cancel, or poll its progress via GET /degrees-of-freedom/status/{job_id}, while it's still running.")
     max_workers: int | None = Field(None, ge=1, description="Thread pool size for the fanned-out re-solves. Defaults to compute_degrees_of_freedom()'s own default (2) if omitted. Tune this to find the right value for the host's actual CPU count - a free-tier single-vCPU box gets no real parallelism past 1-2 workers, and a higher count also starves unrelated concurrent requests (like status polls) via GIL contention, not just wasted threads.")
     num_search_workers: int | None = Field(None, ge=1, description="TEMPORARY experimental knob, not meant to stay: OR-Tools' own internal CP-SAT search-worker portfolio per Solve() call, independent of max_workers (dof.py's external thread count) above. Defaults to solve_lines()'s own default (8) if omitted.")
+    use_hint: bool | None = Field(None, description="TEMPORARY experimental toggle for A/B measurement: whether to seed each candidate re-solve with the baseline's own assignment via CP-SAT's AddHint. Defaults to compute_degrees_of_freedom()'s own default (True) if omitted.")
 
 
 class DofCancelRequest(BaseModel):
@@ -173,6 +174,8 @@ def degrees_of_freedom(request: DofRequest) -> dict:
         kwargs["max_workers"] = request.max_workers
     if request.num_search_workers is not None:
         kwargs["num_search_workers"] = request.num_search_workers
+    if request.use_hint is not None:
+        kwargs["use_hint"] = request.use_hint
     try:
         result = dof.compute_degrees_of_freedom(
             players, request.forwards, request.defense, request.time_limit, **kwargs,
