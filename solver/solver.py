@@ -147,6 +147,8 @@ def solve_lines(
     allow_oop: bool = True,
     allow_unwilling: bool = False,
     objectives: Optional[List[ObjectiveSetting]] = None,
+    hint: Optional[Dict[str, str]] = None,
+    num_search_workers: int = 8,
 ) -> SolveResponse:
     objectives = list(objectives) if objectives else list(DEFAULT_OBJECTIVES)
     available_count = sum(1 for p in players if p.available == 1)
@@ -356,9 +358,24 @@ def solve_lines(
     if objective_terms:
         model.Maximize(sum(objective_terms))
 
+    # hint: player_id -> slot_name from a previous solve of this same roster/
+    # slot structure (e.g. dof.py re-solving a near-identical variant of an
+    # already-solved baseline). A hint doesn't change what counts as
+    # optimal/feasible or prune the search space - CP-SAT still verifies
+    # everything - it just gives the solver a starting point close to the
+    # answer instead of searching cold, which matters a lot when the true
+    # answer really is "almost exactly the hint." Silently ignored for a
+    # player/slot pair that doesn't exist in this solve's own x (e.g. a
+    # different slot count), rather than erroring.
+    if hint:
+        for p_id, s_name in hint.items():
+            var = x.get((p_id, s_name))
+            if var is not None:
+                model.AddHint(var, 1)
+
     solver = cp_model.CpSolver()
     solver.parameters.max_time_in_seconds = time_limit
-    solver.parameters.num_search_workers = 8
+    solver.parameters.num_search_workers = num_search_workers
 
     result = solver.Solve(model)
 
