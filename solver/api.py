@@ -144,7 +144,7 @@ async def solve_csv(
 
 class DofRequest(SolveRequest):
     job_id: str | None = Field(None, description="Client-supplied id for this job, used to cancel it via POST /degrees-of-freedom/cancel, or poll its progress via GET /degrees-of-freedom/status/{job_id}, while it's still running.")
-    max_workers: int | None = Field(None, ge=1, description="Thread pool size for the fanned-out re-solves. Defaults to compute_degrees_of_freedom()'s own default (8) if omitted. Tune this to find the right value for the host's actual CPU count - a free-tier single-vCPU box gets no real parallelism past 1-2 workers, and more can add contention overhead instead of speed.")
+    max_workers: int | None = Field(None, ge=1, description="Thread pool size for the fanned-out re-solves. Defaults to compute_degrees_of_freedom()'s own default (2) if omitted. Tune this to find the right value for the host's actual CPU count - a free-tier single-vCPU box gets no real parallelism past 1-2 workers, and a higher count also starves unrelated concurrent requests (like status polls) via GIL contention, not just wasted threads.")
 
 
 class DofCancelRequest(BaseModel):

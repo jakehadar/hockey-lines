@@ -225,7 +225,14 @@ def compute_degrees_of_freedom(
     allow_oop: bool = True,
     allow_unwilling: bool = False,
     objectives: Optional[List[ObjectiveSetting]] = None,
-    max_workers: int = 8,
+    # 2, not a higher number: a curl-based sweep against the deployed Render
+    # free tier (single shared vCPU) found no completion-time benefit past
+    # 1-2 workers, and a separate finding - many CPU-bound solve threads all
+    # contending for the GIL starves the whole process, including unrelated
+    # concurrent requests like /degrees-of-freedom/status polls - makes a
+    # high default actively harmful, not just unhelpful. Override via the
+    # API's max_workers field for further experimentation.
+    max_workers: int = 2,
     cancel_event: Optional[threading.Event] = None,
     job_id: Optional[str] = None,
 ) -> DegreesOfFreedomResult | None:

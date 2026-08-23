@@ -823,22 +823,32 @@
   // that fails or lands mid-supersession is silently dropped - the next
   // tick (or the main request's own completion) is what actually matters.
   function pollDofProgress(jobId, generation) {
+    // The solver can take a while to even accept a request under heavy DOF
+    // load (see SOLVER_STATUS_TIMEOUT's comment in studio/app.py) - without
+    // this guard, setInterval fires a new poll every tick regardless of
+    // whether the last one has resolved, and slow responses pile up into an
+    // ever-growing swarm of concurrent requests that makes the underlying
+    // contention worse, not better.
+    let inFlight = false;
     dofProgressPollTimer = setInterval(async () => {
       if (generation !== dofGeneration) {
         stopDofProgressPoll();
         return;
       }
-      let resp;
+      if (inFlight) return;
+      inFlight = true;
       try {
-        resp = await fetch(STUDIO_BASE + "/degrees-of-freedom/status/" + encodeURIComponent(jobId));
+        const resp = await fetch(STUDIO_BASE + "/degrees-of-freedom/status/" + encodeURIComponent(jobId));
+        if (generation !== dofGeneration || !resp.ok) return;
+        const data = await resp.json();
+        if (generation !== dofGeneration) return; // superseded while awaiting
+        if (data.status === "running") {
+          dofPendingIndicatorEl.textContent = " " + data.completed + "/" + data.total;
+        }
       } catch (err) {
-        return; // transient - next tick retries
-      }
-      if (generation !== dofGeneration || !resp.ok) return;
-      const data = await resp.json();
-      if (generation !== dofGeneration) return; // superseded while awaiting
-      if (data.status === "running") {
-        dofPendingIndicatorEl.textContent = " " + data.completed + "/" + data.total;
+        // transient - next tick retries
+      } finally {
+        inFlight = false;
       }
     }, 1000);
   }
