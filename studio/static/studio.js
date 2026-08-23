@@ -558,9 +558,9 @@
   // (solver.py) - union-find over the current roster's link edges gives the
   // actual connected groups, which can exceed size 2 (e.g. A->B and C->B both
   // pull A, B, C together even though neither A nor C point at each other).
-  // Only groups of 2+ get a color; an unlinked or dangling-linked player gets
-  // none.
-  function computeLinkColorMap() {
+  // Returns root id -> member ids, in current `players` order; a group of 1
+  // is an unlinked or dangling-linked player.
+  function computeLinkGroups() {
     const parent = {};
     function find(x) {
       while (parent[x] !== x) {
@@ -584,6 +584,15 @@
       const root = find(p.id);
       (groups[root] = groups[root] || []).push(p.id);
     }
+    return groups;
+  }
+
+  // Only groups of 2+ get a color, keyed by sorted group root id (not by
+  // players' current order) so a group's color doesn't jump around just
+  // because applyLinkGrouping() below reordered the roster, or an unrelated
+  // player elsewhere got edited.
+  function computeLinkColorMap() {
+    const groups = computeLinkGroups();
     const colorMap = {};
     Object.keys(groups)
       .filter((root) => groups[root].length > 1)
@@ -594,6 +603,46 @@
         });
       });
     return colorMap;
+  }
+
+  // Groups every linemate cluster (2+ players joined by optional_player_link
+  // - same clusters as computeLinkColorMap) into a contiguous, sequential
+  // block, leaving a cluster that's already contiguous untouched. `anchorId`,
+  // when given (the row whose Linemate dropdown was just edited), is the
+  // one member of its cluster guaranteed to keep its current index - the
+  // rest of that cluster is pulled to sit immediately after it, in their
+  // existing relative order, so the group closes ranks around the row under
+  // the user's cursor instead of that row jumping to meet them. (If a
+  // clustermate was already positioned *above* the anchor, pulling it down
+  // to be adjacent necessarily shifts the anchor up by one row - there's no
+  // way to make two rows adjacent without moving at least one of them, and
+  // that's the minimum possible movement.) A cluster with no anchor of its
+  // own - i.e. every renderRoster() call that isn't a link edit - implicitly
+  // anchors on its current first member instead, which is a no-op once a
+  // cluster has already settled, so repeated calls don't reshuffle anything.
+  function applyLinkGrouping(anchorId) {
+    const groups = computeLinkGroups();
+    let order = players.map((p) => p.id);
+
+    Object.values(groups).forEach((members) => {
+      if (members.length < 2) return;
+      const indexOf = new Map(order.map((id, i) => [id, i]));
+      const anchor = members.includes(anchorId)
+        ? anchorId
+        : members.slice().sort((a, b) => indexOf.get(a) - indexOf.get(b))[0];
+      const rest = members.filter((id) => id !== anchor).sort((a, b) => indexOf.get(a) - indexOf.get(b));
+      const alreadyContiguous = rest.every((id, i) => indexOf.get(id) === indexOf.get(anchor) + 1 + i);
+      if (alreadyContiguous) return;
+      const withoutRest = order.filter((id) => !rest.includes(id));
+      const anchorPos = withoutRest.indexOf(anchor);
+      withoutRest.splice(anchorPos + 1, 0, ...rest);
+      order = withoutRest;
+    });
+
+    const byId = new Map(players.map((p) => [p.id, p]));
+    const reordered = order.map((id) => byId.get(id));
+    players.length = 0;
+    players.push(...reordered);
   }
 
   function linemateDot(color) {
@@ -644,7 +693,8 @@
       .join("");
   }
 
-  function renderRoster() {
+  function renderRoster(linkAnchorId) {
+    applyLinkGrouping(linkAnchorId);
     const linkColorMap = computeLinkColorMap();
     tbody.innerHTML = players
       .map((p, idx) => {
@@ -1061,8 +1111,10 @@
       player.optional_player_link = e.target.value || null;
       // A link edit can change which *other* rows belong to a color group
       // (e.g. unlinking this player can strand a former groupmate on its
-      // own) - their dots go stale without a full re-render, not just this row's.
-      renderRoster();
+      // own) - their dots go stale without a full re-render, not just this
+      // row's. Anchor the regroup on this row so it's the group that moves
+      // to meet it, not the other way around (see applyLinkGrouping()).
+      renderRoster(player.id);
     } else if (POSITION_FIELDS.includes(field)) {
       const pos = e.target.dataset.pos;
       const list = player[field];
