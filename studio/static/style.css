@@ -196,15 +196,10 @@ button:hover { border-color: var(--accent); color: var(--accent); }
 button:disabled, button:disabled:hover { opacity: 0.45; cursor: not-allowed; border-color: var(--border); color: var(--muted); }
 #save-btn, #solve-now-btn, #save-menu-toggle { background: var(--accent); border-color: var(--accent); color: #fff; }
 #save-btn:hover, #solve-now-btn:hover, #save-menu-toggle:hover { opacity: 0.9; color: #fff; }
-/* One notch down from the base button size (same idea as .delete-btn's
-   smaller variant below) - filled/accent buttons read visually heavier
-   than outlined ones at identical padding, so left at the base size they
-   look oversized against the header/toolbar around them. */
-#save-btn, #solve-now-btn { padding: 0.35rem 0.65rem; font-size: 0.85rem; }
 
 .split-btn { position: relative; display: inline-flex; }
 .split-btn #save-btn { border-top-right-radius: 0; border-bottom-right-radius: 0; }
-.split-btn-toggle { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: 1px solid rgba(255, 255, 255, 0.35); padding: 0.35rem 0.55rem; }
+.split-btn-toggle { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: 1px solid rgba(255, 255, 255, 0.35); padding: 0.45rem 0.55rem; }
 
 .save-menu {
   position: absolute;
