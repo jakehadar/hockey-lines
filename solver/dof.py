@@ -221,21 +221,6 @@ def _filled_positions(resp: SolveResponse) -> Dict[str, List[str]]:
     return holders
 
 
-def _assignment_map(resp: SolveResponse) -> Dict[str, str]:
-    """player_id -> slot_name, for seeding solver.solve_lines()'s hint - a
-    substitution check's trial roster differs from the baseline by exactly
-    one player at one position, so the baseline's own assignment is an
-    almost-exact starting point rather than an unrelated guess."""
-    assignment: Dict[str, str] = {}
-    for fl in resp.forward_lines:
-        for a in fl.slots:
-            assignment[a.player_id] = a.slot
-    for dp in resp.defense_pairs:
-        for a in dp.slots:
-            assignment[a.player_id] = a.slot
-    return assignment
-
-
 def _check_candidate(
     players: List[solver.Player],
     candidate_id: str,
@@ -249,8 +234,7 @@ def _check_candidate(
     allow_unwilling: bool = False,
     objectives: Optional[List[ObjectiveSetting]] = None,
     cancel_event: Optional[threading.Event] = None,
-    hint: Optional[Dict[str, str]] = None,
-    num_search_workers: int = 8,
+    num_search_workers: int = 1,
 ) -> bool:
     # ThreadPoolExecutor.submit() doesn't block, so by the time a cancel
     # signal can arrive, every candidate for this batch has typically
@@ -270,7 +254,7 @@ def _check_candidate(
     # correctly excluding them as a substitution option with no special-casing.
     resp = solver.solve_lines(
         trial_players, num_forwards_requested, num_defense_requested, time_limit,
-        allow_oop=allow_oop, allow_unwilling=allow_unwilling, objectives=objectives, hint=hint,
+        allow_oop=allow_oop, allow_unwilling=allow_unwilling, objectives=objectives,
         num_search_workers=num_search_workers,
     )
     if resp.status == "NO_SOLUTION":
@@ -293,17 +277,22 @@ def compute_degrees_of_freedom(
     # concurrent requests like /degrees-of-freedom/status polls - makes a
     # high default actively harmful, not just unhelpful. Override via the
     # API's max_workers field for further experimentation.
+    # 2, not a higher number: a curl-based sweep against the deployed Render
+    # free tier (single shared vCPU) found no completion-time benefit past
+    # 1-2 workers, and a separate finding - many CPU-bound solve threads all
+    # contending for the GIL starves the whole process, including unrelated
+    # concurrent requests like /degrees-of-freedom/status polls - makes a
+    # high default actively harmful, not just unhelpful. Override via the
+    # API's max_workers field for further experimentation.
     max_workers: int = 2,
     cancel_event: Optional[threading.Event] = None,
     job_id: Optional[str] = None,
-    # Temporary experimental knob (see solver.py's solve_lines) - not
-    # exposed anywhere permanent yet, just for measuring whether OR-Tools'
-    # own internal search-worker portfolio (independent of max_workers
-    # above, which is dof.py's *external* thread count) matters on a
-    # single-vCPU host.
-    num_search_workers: int = 8,
-    # TEMPORARY experimental toggle - see baseline_hint's comment below.
-    use_hint: bool = True,
+    # 1, not a higher number: see solver.py's solve_lines - measured
+    # directly against Render, not just inferred. This is OR-Tools' own
+    # internal search-worker portfolio, independent of max_workers above
+    # (dof.py's *external* thread count) - both landed on 1-2 being best on
+    # a single-vCPU host, for the same underlying reason.
+    num_search_workers: int = 1,
 ) -> DegreesOfFreedomResult | None:
     if cancel_event is not None and cancel_event.is_set():
         return None
@@ -322,16 +311,6 @@ def compute_degrees_of_freedom(
     active_keys = _active_objective_keys(baseline.objectives)
     baseline_key = _objective_key(baseline, active_keys)
     holders_by_position = _filled_positions(baseline)
-    # Every candidate check's trial roster is the baseline with exactly one
-    # player's position_override changed - seeding the baseline's own
-    # assignment as a hint (see solver.py) gives CP-SAT an almost-exact
-    # starting point instead of searching cold each time. use_hint is a
-    # TEMPORARY experimental toggle for A/B measurement - local testing
-    # showed ~1.8% improvement, but num_search_workers just proved local
-    # (multi-core) measurements can hide effects that only show up under
-    # Render's real single-vCPU contention, so this needs a real answer
-    # from there before deciding whether hints are worth keeping at all.
-    baseline_hint = _assignment_map(baseline) if use_hint else None
 
     # Work items: (position, candidate_id) pairs worth actually re-solving for.
     work: List[Tuple[str, str]] = []
@@ -376,7 +355,7 @@ def compute_degrees_of_freedom(
                     _check_candidate, players, candidate_id, position,
                     num_forwards_requested, num_defense_requested, time_limit, baseline_key, active_keys,
                     allow_oop=allow_oop, allow_unwilling=allow_unwilling, objectives=objectives, cancel_event=cancel_event,
-                    hint=baseline_hint, num_search_workers=num_search_workers,
+                    num_search_workers=num_search_workers,
                 )
             ] = (position, candidate_id)
         completed = 0
